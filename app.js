@@ -1017,6 +1017,27 @@ function moneyParent(params){
   const chosen = new Set(M().gigs.map(g => g.t));
   const nm = esc(S.name);
   let gpick = null;
+  let pickDay = null;
+  const pend = {};   // ticks a grown-up has changed but not approved yet, by day
+  // One day's jobs for a grown-up to check. full: also show jobs nobody ticked and already-paid ones
+  const reviewCard = (d, key, full) => {
+    const rv = rvOf(key), all = jobsFor(d), jobs = all.filter(j => !rv.paid.includes(j.id)), ticks = S.ticks[key] || [];
+    const gigs = M().gigLog.filter(g => g.date === key && g.status === 'pending');
+    const done = M().gigLog.filter(g => g.date === key && g.status === 'paid');
+    const title = key === dkey() ? 'Today' : d.toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'short' });
+    return `<div class="card review ${full ? 'picked' : ''}" data-date="${key}">
+      <h3>${title}</h3>
+      ${full ? `${all.filter(j => rv.paid.includes(j.id)).map(j => `<label class="rv paid"><input type="checkbox" checked disabled><span>${j.e} ${esc(j.t)}</span><small>paid ✓</small></label>`).join('')}`
+        : rv.paid.length ? `<p class="muted" style="margin:0 0 6px">Already paid for ${rv.paid.length} job${rv.paid.length === 1 ? '' : 's'} this day ✓</p>` : ''}
+      ${jobs.length ? `<p class="grp">Daily jobs · ${fmtMoney(M().rate)} each${full ? ' · tick what was done' : ''}</p>${jobs.map(j => `<label class="rv"><input type="checkbox" data-job="${j.id}" ${(pend[key] ? pend[key].includes(j.id) : ticks.includes('job:' + j.id)) ? 'checked' : ''}><span>${j.e} ${esc(j.t)}</span>${full && !ticks.includes('job:' + j.id) ? '<small class="nt">not ticked</small>' : ''}</label>`).join('')}`
+        : full && !all.length ? '<p class="muted">No daily jobs this day.</p>' : full ? '<p class="muted" style="margin:0 0 6px">All daily jobs paid ✓</p>' : ''}
+      ${full ? done.map(g => `<label class="rv paid"><input type="checkbox" checked disabled><span>${g.e} ${esc(g.t)}</span><small>paid ✓</small></label>`).join('') : ''}
+      ${gigs.length ? `<p class="grp">Bonus jobs</p>${gigs.map(g => `<label class="rv"><input type="checkbox" data-glog="${g.id}" checked><span>${g.e} ${esc(g.t)}</span><b>${fmtMoney(g.pay)}</b></label>`).join('')}` : ''}
+      ${full && M().gigs.length ? `<select class="addgigday" aria-label="Add a bonus job done this day" style="margin-top:8px"><option value="">+ Add a bonus job done this day</option>${M().gigs.map(g => `<option value="${g.id}">${g.e} ${esc(g.t)} · ${fmtMoney(g.pay)}</option>`).join('')}</select>` : ''}
+      <p class="paysum"></p>
+      <button class="btn block approve">Approve</button>
+    </div>`;
+  };
   const draw = () => {
     const days = daysToCheck(), a = M().allow, c = colourOf(S);
     view(`
@@ -1024,17 +1045,17 @@ function moneyParent(params){
       <div class="row" style="margin-bottom:14px"><button class="btn" data-jump="addcard">➕ Add money</button><button class="btn ghost" data-jump="outcard">📤 Take money out</button></div>
       ${isNew ? `<div class="card soft"><p style="margin:0"><b>${nm} is set up.</b> Choose their pay below, and look at their week. Then add any brothers or sisters from the Grown-ups page.</p></div>` : ''}
       ${days.length ? `<div class="card soft"><p style="margin:0">Check what ${nm} has ticked off. Untick anything that wasn't really done, then tap <b>Approve</b> to add it to their jar.</p></div>` : ''}
-      ${days.map(x => {
-        const rv = rvOf(x.key), jobs = jobsFor(x.d).filter(j => !rv.paid.includes(j.id)), ticks = S.ticks[x.key] || [];
-        const gigs = M().gigLog.filter(g => g.date === x.key && g.status === 'pending');
-        return `<div class="card review" data-date="${x.key}">
-          <h3>${x.key === dkey() ? 'Today' : x.d.toLocaleDateString('en-GB', { weekday:'long', day:'numeric', month:'short' })}</h3>
-          ${rv.paid.length ? `<p class="muted" style="margin:0 0 6px">Already paid for ${rv.paid.length} job${rv.paid.length === 1 ? '' : 's'} this day ✓</p>` : ''}
-          ${jobs.length ? `<p class="grp">Daily jobs · ${fmtMoney(M().rate)} each</p>${jobs.map(j => `<label class="rv"><input type="checkbox" data-job="${j.id}" ${ticks.includes('job:' + j.id) ? 'checked' : ''}><span>${j.e} ${esc(j.t)}</span></label>`).join('')}` : ''}
-          ${gigs.length ? `<p class="grp">Bonus jobs</p>${gigs.map(g => `<label class="rv"><input type="checkbox" data-glog="${g.id}" checked><span>${g.e} ${esc(g.t)}</span><b>${fmtMoney(g.pay)}</b></label>`).join('')}` : ''}
-          <p class="paysum"></p>
-          <button class="btn block approve">Approve</button>
-        </div>`; }).join('') || `<div class="card muted center">Nothing of ${nm}'s to check right now.</div>`}
+      ${days.filter(x => x.key !== pickDay).map(x => reviewCard(x.d, x.key)).join('') || (pickDay ? '' : `<div class="card muted center">Nothing of ${nm}'s to check right now.</div>`)}
+
+      <div class="card" id="lookback">
+        <h3>📅 Look back over the last week</h3>
+        <p class="muted" style="margin-top:-4px">Pick a day to tick off jobs ${nm} did but forgot to tick, or add a bonus job.</p>
+        <div class="weekstrip backstrip">${[...Array(7)].map((_, i) => { const d = addDays(-i), key = dkey(d), rv = rvOf(key), all = jobsFor(d).length;
+          const paid = jobsFor(d).filter(j => rv.paid.includes(j.id)).length;
+          return `<button class="wd ${key === pickDay ? 'on' : ''}" data-back="${key}"><small>${i === 0 ? 'Today' : i === 1 ? 'Yest' : DAY_LONG[dayIdx(d)].slice(0,3)}</small><b>${d.getDate()}</b><span>${all ? (paid === all ? '✅' : `${paid}/${all}`) : '·'}</span></button>`; }).join('')}</div>
+        <p class="muted center" style="margin:6px 0 0;font-size:14px">The number shows jobs paid out of that day's jobs.</p>
+      </div>
+      ${pickDay ? reviewCard(new Date(pickDay + 'T12:00'), pickDay, true) : ''}
 
       <div class="card">
         <h3>💷 ${nm}'s pay</h3>
@@ -1119,20 +1140,39 @@ function moneyParent(params){
       card.querySelector('.approve').dataset.total = total;
     });
     sums();
-    $$('.review input').forEach(c => c.onchange = sums);
+    $$('.review input').forEach(c => c.onchange = () => {
+      const card = c.closest('.review');
+      pend[card.dataset.date] = $$('[data-job]', card).filter(x => x.checked).map(x => x.dataset.job);
+      sums();
+    });
+    $$('[data-back]').forEach(b => b.onclick = () => {
+      pickDay = pickDay === b.dataset.back ? null : b.dataset.back; draw();
+      const card = $('.review.picked'); (card || $('#lookback')).scrollIntoView({ block: 'start' });
+    });
+    $$('.addgigday').forEach(sel => sel.onchange = () => {
+      const g = M().gigs.find(x => x.id === sel.value), key = sel.closest('.review').dataset.date;
+      if (!g) return;
+      M().gigLog.unshift({ id: uid(), gid: g.id, e: g.e, t: g.t, pay: g.pay, date: key, status: 'pending' });
+      save(); const y = scrollY; draw(); scrollTo(0, y);
+    });
     $$('.approve').forEach(b => b.onclick = () => {
       const card = b.closest('.review'), key = card.dataset.date;
       // the grown-up's checks become the record for that day
       const rv = rvOf(key), d = new Date(key + 'T12:00');
       const ticks = (S.ticks[key] || []).filter(t => !t.startsWith('job:') || rv.paid.includes(t.slice(4)));
-      $$('[data-job]', card).forEach(c => { if (c.checked){ ticks.push('job:' + c.dataset.job); rv.paid.push(c.dataset.job); } });
+      $$('[data-job]', card).forEach(c => { if (c.checked){
+        ticks.push('job:' + c.dataset.job); rv.paid.push(c.dataset.job);
+        // a job the child forgot to tick still earns its star
+        const ek = `job-${key}-job:${c.dataset.job}`;
+        if (!S.earned[ek]){ S.earned[ek] = true; S.stars++; }
+      } });
       S.ticks[key] = ticks;
       if (jobsFor(d).every(j => rv.paid.includes(j.id))) rv.bonus = true;
       $$('[data-glog]', card).forEach(c => { M().gigLog.find(g => g.id === c.dataset.glog).status = c.checked ? 'paid' : 'declined'; });
       const total = +b.dataset.total;
-      if (total > 0) addLedger(total, key === dkey() ? 'Jobs today' : 'Jobs', key);
-      M().reviewed[key] = rv;
-      save(); toast(total > 0 ? `${fmtMoney(total)} added to ${S.name}'s jar 🫙` : 'Checked ✓'); draw();
+      if (total > 0) addLedger(total, key === dkey() ? 'Jobs today' : `Jobs (${d.toLocaleDateString('en-GB', { weekday:'short', day:'numeric', month:'short' })})`, key);
+      M().reviewed[key] = rv; delete pend[key];
+      save(); toast(total > 0 ? `${fmtMoney(total)} added to ${S.name}'s jar 🫙` : 'Checked ✓'); const y = scrollY; draw(); scrollTo(0, y);
     });
     $('#allow').onchange = e => {
       const v = +e.target.value;
